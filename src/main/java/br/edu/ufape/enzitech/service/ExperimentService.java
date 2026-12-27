@@ -142,10 +142,12 @@ public class ExperimentService {
         return experimentRepository.save(experiment);
     }
 
+    // Cada item desejado pode vir com o id do cadastro geral ou com o id do vinculo no experimento. O segundo
+    // e o unico que ainda identifica o item depois que o tratamento/enzima de origem foi excluido do cadastro.
     private void reconcileTreatments(Experiment experiment, List<UUID> desiredTreatmentIds) {
         List<ExperimentTreatment> current = experimentTreatmentRepository.findByExperimentId(experiment.getId());
 
-        Set<UUID> activeSourceIds = new HashSet<>();
+        Set<UUID> alreadyLinkedIds = new HashSet<>();
 
         for (ExperimentTreatment experimentTreatment : current) {
             if (!experimentTreatment.getActive()) continue;
@@ -154,10 +156,12 @@ public class ExperimentService {
                     ? experimentTreatment.getSourceTreatment().getId()
                     : null;
 
-            boolean stillSelected = sourceId != null && desiredTreatmentIds.contains(sourceId);
+            boolean stillSelected = desiredTreatmentIds.contains(experimentTreatment.getId())
+                    || (sourceId != null && desiredTreatmentIds.contains(sourceId));
 
             if (stillSelected) {
-                activeSourceIds.add(sourceId);
+                alreadyLinkedIds.add(experimentTreatment.getId());
+                if (sourceId != null) alreadyLinkedIds.add(sourceId);
                 continue;
             }
 
@@ -175,7 +179,7 @@ public class ExperimentService {
         }
 
         for (UUID treatmentId : desiredTreatmentIds) {
-            if (activeSourceIds.contains(treatmentId)) continue;
+            if (alreadyLinkedIds.contains(treatmentId)) continue;
 
             Treatment treatment = treatmentRepository.findById(treatmentId)
                     .filter(candidate -> isOwner(candidate.getUser(), experiment.getUser()))
@@ -187,10 +191,13 @@ public class ExperimentService {
     private void reconcileEnzymes(Experiment experiment, List<ExperimentEnzymeRequestDTO> desiredConfigs) {
         List<ExperimentEnzyme> current = experimentEnzymeRepository.findByExperimentId(experiment.getId());
 
-        Map<UUID, ExperimentEnzyme> activeBySourceId = new HashMap<>();
+        Map<UUID, ExperimentEnzyme> activeById = new HashMap<>();
         for (ExperimentEnzyme experimentEnzyme : current) {
-            if (experimentEnzyme.getActive() && experimentEnzyme.getEnzyme() != null) {
-                activeBySourceId.put(experimentEnzyme.getEnzyme().getId(), experimentEnzyme);
+            if (!experimentEnzyme.getActive()) continue;
+
+            activeById.put(experimentEnzyme.getId(), experimentEnzyme);
+            if (experimentEnzyme.getEnzyme() != null) {
+                activeById.put(experimentEnzyme.getEnzyme().getId(), experimentEnzyme);
             }
         }
 
@@ -203,7 +210,9 @@ public class ExperimentService {
             if (!experimentEnzyme.getActive()) continue;
 
             UUID sourceId = experimentEnzyme.getEnzyme() != null ? experimentEnzyme.getEnzyme().getId() : null;
-            if (sourceId != null && desiredEnzymeIds.contains(sourceId)) continue;
+            boolean stillSelected = desiredEnzymeIds.contains(experimentEnzyme.getId())
+                    || (sourceId != null && desiredEnzymeIds.contains(sourceId));
+            if (stillSelected) continue;
 
             boolean hasCompletedResults = resultExperimentRepository
                     .existsByEnzymeIdAndStatus(experimentEnzyme.getId(), RepetitionStatus.COMPLETED);
@@ -219,7 +228,7 @@ public class ExperimentService {
         }
 
         for (ExperimentEnzymeRequestDTO configDto : desiredConfigs) {
-            ExperimentEnzyme existing = activeBySourceId.get(configDto.enzyme());
+            ExperimentEnzyme existing = activeById.get(configDto.enzyme());
 
             if (existing != null) {
                 existing.setDuration(configDto.duration());
